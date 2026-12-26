@@ -895,6 +895,8 @@ type SidebarThreadRowProps = {
   /** Outline rows: the group's color, drawn behind the row. */
   groupTint?: ProjectIconColor | undefined;
   layout: SidebarRowLayout;
+  /** Extra nesting depth when rendered inside Environment -> Project tree (0 or 1). */
+  folderDepth?: number | undefined;
   navigationParent?: string | undefined;
   /** Read by the list motion, which fades a row that moves into or out of Working. */
   section?: SidebarSection | undefined;
@@ -1893,6 +1895,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     const outline = variant === "outline";
     const multiline = variant === "folder-multiline" || outline;
     const inFolder = variant === "folder" || multiline;
+    const folderExtraIndentPx =
+      inFolder && !outline && (props.folderDepth ?? 0) > 0
+        ? Math.min(props.folderDepth ?? 0, 4) * 12
+        : 0;
     // content-visibility clips a box's contents to that box, and an outline row's connector crosses
     // the 1px gap above the row. So an outline row skips its surface, not the whole item. The hint
     // sizes the content box, so the surface's hint leaves out its own block padding.
@@ -1938,6 +1944,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               projectIconTintClassName(props.groupTint),
             ),
         )}
+        style={
+          folderExtraIndentPx > 0 ? { paddingInlineStart: `${folderExtraIndentPx}px` } : undefined
+        }
       >
         {outline && props.dragInGroup !== false ? (
           // One opacity group: the rail and the branch share pixels where they meet, and two
@@ -2030,6 +2039,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
             {multiline || !shows("issues") ? null : issueBadge}
+            {variant === "folder" && shows("agents") ? (
+              <span
+                className={cn(
+                  "flex shrink-0 items-center",
+                  (!props.isActive || variantAction === "unsettle") && "opacity-75",
+                )}
+              >
+                {providerIcon}
+              </span>
+            ) : null}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
                 <T>Regenerating title</T>

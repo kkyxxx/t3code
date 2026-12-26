@@ -70,6 +70,8 @@ interface ChatHeaderProps {
   originDescription: string | null;
   onOpenOrigin: () => void;
   rightPanelOpen: boolean;
+  /** Reserve trailing space for the floating titlebar panel controls (default true). */
+  reserveRightControlsSpace?: boolean;
   /** Omitted where the project is a plain label: a thread pop-out starts no threads. */
   onNewThreadInProject?: (() => void) | undefined;
   onOpenProjectSettings?: (() => void) | undefined;
@@ -97,6 +99,7 @@ export const ChatHeader = memo(function ChatHeader({
   originDescription,
   onOpenOrigin,
   rightPanelOpen,
+  reserveRightControlsSpace = true,
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
@@ -302,7 +305,7 @@ export const ChatHeader = memo(function ChatHeader({
       ref={breadcrumbContainerRef}
       className={cn(
         "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
-        rightPanelOpen ? "pr-10" : "pr-24",
+        reserveRightControlsSpace && (rightPanelOpen ? "pr-10" : "pr-24"),
       )}
       onContextMenu={handleHeaderContextMenu}
     >

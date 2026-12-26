@@ -16,6 +16,7 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
   return {
     projectExpandedById: {},
     sidebarSectionExpandedById: {},
+    sidebarEnvironmentExpandedById: {},
     projectOrder: [],
     sidebarProjectScopeKeys: [],
     sidebarExcludedEnvironmentIds: [],
@@ -78,6 +79,10 @@ describe("parsePersistedState", () => {
         "sec-1": false,
         invalid: 123 as unknown as boolean,
       },
+      sidebarEnvironmentExpandedById: {
+        "env-remote": false,
+        invalid: "bad" as unknown as boolean,
+      },
       projectOrder: ["physical-b", "", "physical-a", "physical-b"],
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
@@ -92,6 +97,9 @@ describe("parsePersistedState", () => {
       },
       sidebarSectionExpandedById: {
         "sec-1": false,
+      },
+      sidebarEnvironmentExpandedById: {
+        "env-remote": false,
       },
       projectOrder: ["physical-b", "physical-a"],
       threadLastVisitedAtById: {
@@ -184,6 +192,9 @@ describe("uiStateStore persistence", () => {
       sidebarSectionExpandedById: {
         "sec-1": false,
       },
+      sidebarEnvironmentExpandedById: {
+        "env-remote": false,
+      },
       projectOrder: ["physical-b", "physical-a"],
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
@@ -202,6 +213,9 @@ describe("uiStateStore persistence", () => {
       },
       sidebarSectionExpandedById: {
         "sec-1": false,
+      },
+      sidebarEnvironmentExpandedById: {
+        "env-remote": false,
       },
       projectOrder: ["physical-b", "physical-a"],
       threadLastVisitedAtById: {

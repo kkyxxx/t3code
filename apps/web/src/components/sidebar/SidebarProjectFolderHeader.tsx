@@ -2,7 +2,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import type { ContextMenuSource } from "@t3tools/contracts";
-import { ChevronDownIcon, PinIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, MessageSquareIcon, PinIcon, PlusIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useState } from "react";
 
@@ -62,6 +62,9 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   sectionId?: string | null;
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
+  /** Optional custom label override (e.g. "General chats" for scratch workspaces). */
+  displayNameOverride?: string | undefined;
+  isScratchStyle?: boolean | undefined;
   isCoordinatorHubActive?: boolean;
   isSelected?: boolean;
   coordinatorThreads?: readonly EnvironmentThreadShell[];
@@ -91,10 +94,13 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
     sectionId = null,
     collapsed,
     hiddenThreads,
+    displayNameOverride,
+    isScratchStyle = false,
     isCoordinatorHubActive = false,
     isSelected = false,
     onOpenCoordinatorHub,
   } = props;
+  const shownDisplayName = displayNameOverride ?? group.displayName;
   const [dragOver, setDragOver] = useState(false);
   const [cutOffName, setCutOffName] = useState<string | null>(null);
   const canDrop =
@@ -205,29 +211,36 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70",
         )}
       >
-        <ProjectFavicon
-          project={group}
-          fallbackProjects={groupIconFallbacks(group.memberProjects, group)}
-          className="pointer-events-none size-4 shrink-0"
-        />
+        {isScratchStyle ? (
+          <MessageSquareIcon
+            aria-hidden
+            className="pointer-events-none size-4 shrink-0 text-sidebar-muted-foreground"
+          />
+        ) : (
+          <ProjectFavicon
+            project={group}
+            fallbackProjects={groupIconFallbacks(group.memberProjects, group)}
+            className="pointer-events-none size-4 shrink-0"
+          />
+        )}
         <SharedTooltipTrigger
           render={
             <span
               ref={(name) => {
                 if (name === null) return;
                 return observeResize(name, () =>
-                  setCutOffName(name.scrollWidth > name.clientWidth ? group.displayName : null),
+                  setCutOffName(name.scrollWidth > name.clientWidth ? shownDisplayName : null),
                 );
               }}
               className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90"
-              dir={textDirection(group.displayName)}
+              dir={textDirection(shownDisplayName)}
             />
           }
-          label={group.displayName}
+          label={shownDisplayName}
           align="start"
-          disabled={cutOffName !== group.displayName}
+          disabled={cutOffName !== shownDisplayName}
         >
-          {group.displayName}
+          {shownDisplayName}
         </SharedTooltipTrigger>
         {group.pinned ? (
           <PinIcon
@@ -278,8 +291,8 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             aria-expanded={!collapsed}
             aria-label={
               collapsed
-                ? gt`Expand ${{ project: group.displayName }}`
-                : gt`Collapse ${{ project: group.displayName }}`
+                ? gt`Expand ${{ project: shownDisplayName }}`
+                : gt`Collapse ${{ project: shownDisplayName }}`
             }
             onClick={() => props.onToggle?.(group)}
           >
@@ -303,14 +316,14 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
                 data-sidebar-action-for={rowId}
                 size="icon-xs"
                 variant="ghost-muted"
-                aria-label={gt`New thread in ${{ project: group.displayName }}`}
+                aria-label={gt`New thread in ${{ project: shownDisplayName }}`}
                 onClick={() => props.onNewThread?.(group)}
               />
             }
             label={
               <>
                 <T>
-                  New thread in <Var>{group.displayName}</Var>
+                  New thread in <Var>{shownDisplayName}</Var>
                 </T>
               </>
             }

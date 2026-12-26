@@ -524,6 +524,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       : []),
     ...(settings.language !== DEFAULT_UNIFIED_SETTINGS.language ? [gt`Language`] : []),
     ...(settings.usageLimitsShowUsed ? [gt`Show usage consumed`] : []),
+    ...(settings.topQuotaIslandEnabled !== DEFAULT_UNIFIED_SETTINGS.topQuotaIslandEnabled
+      ? [gt`Top quota island`]
+      : []),
     ...(settings.timestampFormat !== DEFAULT_UNIFIED_SETTINGS.timestampFormat
       ? [gt`Time format`]
       : []),
@@ -545,6 +548,10 @@ export function useSettingsRestore(onRestored?: () => void) {
       : []),
     ...(settings.sidebarProjectSortOrder !== DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder
       ? [gt`Project order`]
+      : []),
+    ...(settings.environmentTreeSidebarEnabled !==
+    DEFAULT_UNIFIED_SETTINGS.environmentTreeSidebarEnabled
+      ? [gt`Environment tree sidebar`]
       : []),
     ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
       ? [gt`Working section`]
@@ -734,6 +741,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
       language: DEFAULT_UNIFIED_SETTINGS.language,
       usageLimitsShowUsed: DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed,
+      topQuotaIslandEnabled: DEFAULT_UNIFIED_SETTINGS.topQuotaIslandEnabled,
       timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
       notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
       hostRequestNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.hostRequestNotificationsEnabled,
@@ -760,6 +768,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
+      environmentTreeSidebarEnabled: DEFAULT_UNIFIED_SETTINGS.environmentTreeSidebarEnabled,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
@@ -1026,6 +1035,39 @@ export function GeneralSettingsPanel() {
           }
         />
         <SettingsRow
+          {...setting("environment-tree-sidebar")}
+          devicePreference
+          description={
+            <T>
+              Organize the sidebar by Environment, Project, and Thread with quick environment
+              switcher pills. Active and pinned threads float to the top when running.
+            </T>
+          }
+          resetAction={
+            settings.environmentTreeSidebarEnabled !==
+            DEFAULT_UNIFIED_SETTINGS.environmentTreeSidebarEnabled ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset environment tree sidebar to default`}
+                onClick={() =>
+                  updateSettings({
+                    environmentTreeSidebarEnabled:
+                      DEFAULT_UNIFIED_SETTINGS.environmentTreeSidebarEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.environmentTreeSidebarEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ environmentTreeSidebarEnabled: Boolean(checked) })
+              }
+              aria-label={gt`Environment tree sidebar`}
+            />
+          }
+        />
+        <SettingsRow
           {...setting("working-shelf")}
           description={
             <T>
@@ -1208,6 +1250,36 @@ export function GeneralSettingsPanel() {
 
       <SettingsSection id="display" title={gt`Display`}>
         <SettingsRow
+          {...setting("top-quota-island")}
+          description={
+            <T>
+              Show 5-hour and weekly subscription coding plan quotas in a compact top-bar island
+              across connected environments.
+            </T>
+          }
+          resetAction={
+            settings.topQuotaIslandEnabled !== DEFAULT_UNIFIED_SETTINGS.topQuotaIslandEnabled ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset top quota island to default`}
+                onClick={() =>
+                  updateSettings({
+                    topQuotaIslandEnabled: DEFAULT_UNIFIED_SETTINGS.topQuotaIslandEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.topQuotaIslandEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ topQuotaIslandEnabled: Boolean(checked) })
+              }
+              aria-label={gt`Top quota island`}
+            />
+          }
+        />
+        <SettingsRow
           {...setting("usage-limits-show-used")}
           description={
             <T>
@@ -1222,6 +1294,7 @@ export function GeneralSettingsPanel() {
                 onClick={() =>
                   updateSettings({
                     usageLimitsShowUsed: DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed,
+      topQuotaIslandEnabled: DEFAULT_UNIFIED_SETTINGS.topQuotaIslandEnabled,
                   })
                 }
               />

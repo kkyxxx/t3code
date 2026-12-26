@@ -2,13 +2,17 @@ import { T } from "gt-react";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
 import { isElectron } from "../env";
+import { TopQuotaIsland } from "./usage/TopQuotaIsland";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 
 export function NoActiveThreadState() {
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
-        <WorkspacePageHeader electron={isElectron} className="border-b border-border">
+        <WorkspacePageHeader
+          electron={isElectron}
+          className="@container/top-quota-host border-b border-border"
+        >
           {isElectron ? (
             <span className="text-xs text-muted-foreground/50">
               <T>No active thread</T>
@@ -20,6 +24,7 @@ export function NoActiveThreadState() {
               </span>
             </div>
           )}
+          <TopQuotaIsland className="ms-auto" />
         </WorkspacePageHeader>
 
         <Empty className="flex-1">

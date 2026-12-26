@@ -91,7 +91,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
-import { ChevronDownIcon, ListFilterIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, ListFilterIcon, PlusIcon, ZapIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -173,7 +173,10 @@ import {
 } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
-import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
+import {
+  usePerEnvironmentSidebarProjects,
+  useSidebarProjectGroups,
+} from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
@@ -361,6 +364,12 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
+import {
+  SidebarEnvironmentHeader,
+  sidebarEnvironmentRowId,
+} from "./sidebar/SidebarEnvironmentHeader";
+import { SidebarEnvironmentPills } from "./sidebar/SidebarEnvironmentPills";
+import { buildEnvironmentTreeModel } from "./sidebar/sidebarEnvironmentTree";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -607,6 +616,8 @@ function useSidebarThreads(input: {
   readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
   // Keeps folders with no active threads, so a project the user filtered to or pinned can start one.
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
+  // When true, settled threads also live inside project folders, so older settled pages stay expanded.
+  readonly environmentTreeMode?: boolean;
 }) {
   const {
     projectScopeKey,
@@ -620,11 +631,14 @@ function useSidebarThreads(input: {
     departingThreadKey,
     folderGroups,
     keepEmptyFolders: keepEmpty,
+    environmentTreeMode = false,
   } = input;
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
   // Folders already separate the work, so boring mode has no Working shelf.
   const workingShelfEnabled =
-    useClientSettings((s) => s.sidebarWorkingShelfEnabled) && folderGroups === null;
+    useClientSettings((s) => s.sidebarWorkingShelfEnabled) &&
+    folderGroups === null &&
+    !environmentTreeMode;
   const inboxReturnsVersion = useSyncExternalStore(
     inboxReturns.subscribe,
     inboxReturns.getSnapshot,
@@ -682,8 +696,8 @@ function useSidebarThreads(input: {
       environmentIds: [...serverConfigs.keys()],
       scopedProjectKeys,
     }),
-    expanded: settledShelfExpanded,
-    visibleCount: settledVisibleCount,
+    expanded: settledShelfExpanded || environmentTreeMode,
+    visibleCount: environmentTreeMode ? Math.max(settledVisibleCount, 200) : settledVisibleCount,
   });
   const shelves = deriveThreadListShelves({
     workingThreads,
@@ -790,6 +804,8 @@ function useSidebarThreads(input: {
     workingShelfExpanded,
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
     projectFolders,
+    projectExpandedById,
+    showAllFolderKeys,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
       setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
@@ -1174,10 +1190,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const coordinatorMode = useCoordinatorMode();
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
-  const manualProjectOrder = useClientSettings(
-    (settings) => settings.sidebarProjectSortOrder === "manual",
+  const environmentTreeSidebarEnabled = useClientSettings(
+    (settings) => settings.environmentTreeSidebarEnabled,
   );
+  const environmentTreeMode = environmentTreeSidebarEnabled && !coordinatorMode;
+  const sidebarProjectSortOrder = useClientSettings((settings) => settings.sidebarProjectSortOrder);
+  const manualProjectOrder = sidebarProjectSortOrder === "manual";
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
+  const sidebarEnvironmentExpandedById = useUiStateStore(
+    (store) => store.sidebarEnvironmentExpandedById,
+  );
+  const setSidebarEnvironmentExpanded = useUiStateStore(
+    (store) => store.setSidebarEnvironmentExpanded,
+  );
+  const perEnvironmentProjects = usePerEnvironmentSidebarProjects(excludedEnvironmentIds);
   const groupTintEnabled = useClientSettings((settings) => settings.sidebarThreadGroupTint);
   const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
   const newThreadContext = useHandleNewThread();
@@ -1916,13 +1942,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     workingShelfExpanded,
     toggleWorkingShelf,
     projectFolders,
+    projectExpandedById,
+    showAllFolderKeys,
     toggleProjectFolder,
     toggleProjectFolderShowAll,
     renderedSettledThreads,
     visibleSnoozedThreads,
     visibleWorkingThreads,
     orderedThreadKeys: allOrderedThreadKeys,
-    threadByKey,
+    threadByKey: baseThreadByKey,
     settledThreadKeys,
     snoozedThreadKeys,
     sectionByThreadKey,
@@ -1939,9 +1967,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
+    environmentTreeMode,
     folderGroups: coordinatorMode
       ? scopeGroups
-      : boringSidebarEnabled
+      : !environmentTreeMode && boringSidebarEnabled
         ? scopedProjectGroups.length === 0
           ? // An archived project keeps a folder for its active threads, below the rest.
             [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
@@ -1954,21 +1983,105 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       resolveProjectSectionId(projectSectionsConfig, projectSectionLookupKeys(group)) !== null,
   });
 
+  const environmentTree = environmentTreeMode
+    ? buildEnvironmentTreeModel({
+        environments,
+        excludedEnvironmentIds,
+        primaryEnvironmentId,
+        environmentMachineById,
+        providerEntriesByEnvironment,
+        perEnvironmentProjects,
+        scopedProjectKeys,
+        pinnedThreads,
+        activeThreads,
+        workingThreads,
+        settledThreads,
+        settledThreadKeys,
+        environmentExpandedById: sidebarEnvironmentExpandedById,
+        projectExpandedById,
+        showAllFolderKeys,
+        routeRowThreadKey,
+        projectSortOrder: sidebarProjectSortOrder,
+      })
+    : null;
+
+  const threadByKey =
+    environmentTree === null
+      ? baseThreadByKey
+      : (() => {
+          const map = new Map(baseThreadByKey);
+          for (const thread of environmentTree.orderedThreads) {
+            map.set(threadShellKey(thread), thread);
+          }
+          for (const thread of visibleSnoozedThreads) {
+            map.set(threadShellKey(thread), thread);
+          }
+          return map;
+        })();
+
+  const threadCountByEnvironmentId = (() => {
+    const counts = new Map<EnvironmentId, number>();
+    for (const thread of allThreads) {
+      if (thread.archivedAt !== null) continue;
+      counts.set(thread.environmentId, (counts.get(thread.environmentId) ?? 0) + 1);
+    }
+    return counts;
+  })();
+
+  const toggleEnvironmentExpanded = useStableCallback((environmentId: EnvironmentId) => {
+    const current = sidebarEnvironmentExpandedById[environmentId] ?? true;
+    setSidebarEnvironmentExpanded(environmentId, !current);
+  });
+
+  const focusSingleEnvironment = useStableCallback((environmentId: EnvironmentId) => {
+    changeEnvironmentFilter(
+      new Set(
+        environments
+          .filter((env) => env.environmentId !== environmentId)
+          .map((env) => env.environmentId),
+      ),
+    );
+  });
+
+  const startGeneralChatInEnvironment = useStableCallback((environmentId: EnvironmentId) => {
+    const envNode = environmentTree?.environments.find(
+      (node) => node.environmentId === environmentId,
+    );
+    const targetGroup = envNode?.defaultProject ?? null;
+    if (targetGroup) {
+      startThreadInProjectFolder(targetGroup);
+      return;
+    }
+    openCommandPalette({ open: "new-thread-in" });
+  });
+
   const setThreadGroups = useSetThreadGroups();
-  const { outlines, groupOutlines, groupOutlinesByGroup, toggleGroup, orderedThreadKeys } =
-    useSidebarOutlines({
-      sections: [
-        ["pinned", pinnedThreads],
-        ["active", projectFolders === null ? activeThreads : []],
-        ["working", workingShelfExpanded ? visibleWorkingThreads : []],
-        ["snoozed", snoozedShelfExpanded ? visibleSnoozedThreads : []],
-        ["settled", settledShelfExpanded ? renderedSettledThreads : []],
-      ],
-      routeKey: routeRowThreadKey,
-      threadKeys: allOrderedThreadKeys,
-      settledThreads,
-      loadedThreads: threads,
-    });
+  const {
+    outlines,
+    groupOutlines,
+    groupOutlinesByGroup,
+    toggleGroup,
+    orderedThreadKeys: baseOrderedThreadKeys,
+  } = useSidebarOutlines({
+    sections: [
+      ["pinned", environmentTree ? [] : pinnedThreads],
+      ["active", projectFolders === null && !environmentTree ? activeThreads : []],
+      ["working", workingShelfExpanded && !environmentTree ? visibleWorkingThreads : []],
+      ["snoozed", snoozedShelfExpanded ? visibleSnoozedThreads : []],
+      ["settled", settledShelfExpanded && !environmentTree ? renderedSettledThreads : []],
+    ],
+    routeKey: routeRowThreadKey,
+    threadKeys: allOrderedThreadKeys,
+    settledThreads,
+    loadedThreads: threads,
+  });
+  const orderedThreadKeys =
+    environmentTree === null
+      ? baseOrderedThreadKeys
+      : [
+          ...environmentTree.orderedThreads.map(threadShellKey),
+          ...(snoozedShelfExpanded ? visibleSnoozedThreads.map(threadShellKey) : []),
+        ];
   const pinnedByGroup = pinnedThreadsByGroup(threads);
   const groupPinTargets = (outline: Parameters<typeof SidebarThreadGroup>[0]["outline"]) =>
     threadGroupPinTargets(
@@ -2945,7 +3058,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     : [];
   const hasVisibleProjectSections =
     projectSectionTree !== null && projectSectionTree.rootSections.length > 0;
-  const hasProjectFolders = visibleFolders.length > 0 || hasVisibleProjectSections;
+  const hasProjectFolders =
+    environmentTree !== null
+      ? environmentTree.environments.some((env) => env.projects.length > 0) ||
+        environmentTree.topShelfThreads.length > 0
+      : visibleFolders.length > 0 || hasVisibleProjectSections;
   const isDraggingNestedItem =
     (draggedProject !== undefined &&
       resolveProjectSectionId(projectSectionsConfig, projectSectionLookupKeys(draggedProject)) !==
@@ -4336,6 +4453,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchHighlight={searchHighlight}
               onClearSearch={clearThreadSearch}
             />
+            {environmentTreeMode && environments.length > 1 ? (
+              <SidebarEnvironmentPills
+                environments={environments}
+                excludedEnvironmentIds={excludedEnvironmentIds}
+                primaryEnvironmentId={primaryEnvironmentId}
+                machineByEnvironmentId={environmentMachineById}
+                threadCountByEnvironmentId={threadCountByEnvironmentId}
+                onChangeEnvironmentFilter={changeEnvironmentFilter}
+              />
+            ) : null}
             {scopedProjectGroups.length > 0 ? (
               <div className="mt-1 flex min-w-0 items-center gap-1.5 rounded-md bg-primary/10 ps-2 pe-1 text-xs text-sidebar-foreground">
                 <ListFilterIcon aria-hidden className="size-3.5 shrink-0 text-primary" />
@@ -4543,6 +4670,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       section: SidebarSection,
                       // The tree row of the project folder this row sits in.
                       folderRow?: string,
+                      folderDepth?: number,
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
@@ -4571,6 +4699,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           thread={thread}
                           variant={rowVariant}
+                          folderDepth={folderDepth}
                           lastInGroup={
                             outline?.collapsed === true || outline?.members.at(-1) === thread
                           }
@@ -4687,6 +4816,170 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onFileDropDraft={handleFileDrop}
                           />,
                         ];
+                    if (environmentTree !== null) {
+                      const generalChatsLabel = gt`General chats`;
+                      if (environmentTree.topShelfThreads.length > 0) {
+                        items.push(
+                          <li
+                            key="env-tree-top-shelf-header"
+                            data-testid="sidebar-env-tree-top-shelf"
+                            className="mt-1 mb-1 flex list-none items-center gap-1.5 px-2 text-[11px] font-semibold tracking-wide text-sidebar-muted-foreground"
+                          >
+                            <ZapIcon aria-hidden className="size-3 shrink-0 text-amber-500" />
+                            <span className="truncate">{gt`Running & Pinned`}</span>
+                            <span className="ml-auto tabular-nums">
+                              {environmentTree.topShelfThreads.length}
+                            </span>
+                          </li>,
+                        );
+                        for (const thread of environmentTree.topShelfThreads) {
+                          const section: SidebarSection =
+                            thread.pinnedAt != null ? "pinned" : "working";
+                          items.push(renderThreadRow(thread, section));
+                        }
+                      }
+
+                      for (const envNode of environmentTree.environments) {
+                        const envRowId = sidebarEnvironmentRowId(envNode.environmentId);
+                        const projectDepth = environmentTree.isSingleEnvironmentFocus ? 0 : 1;
+
+                        if (!environmentTree.isSingleEnvironmentFocus) {
+                          items.push(
+                            <SidebarEnvironmentHeader
+                              key={`env-header:${envNode.environmentId}`}
+                              environmentId={envNode.environmentId}
+                              label={envNode.label}
+                              isPrimary={envNode.isPrimary}
+                              machineKind={envNode.machineKind}
+                              providerBadges={envNode.providerBadges}
+                              expanded={envNode.expanded}
+                              totalThreadCount={envNode.totalThreadCount}
+                              collapsedThreads={envNode.collapsedThreads}
+                              canFocus={environments.length > 1}
+                              canNewThread={envNode.defaultProject !== null}
+                              onToggle={toggleEnvironmentExpanded}
+                              onFocus={focusSingleEnvironment}
+                              onNewThread={startGeneralChatInEnvironment}
+                            />,
+                          );
+                        }
+
+                        if (!envNode.expanded) continue;
+
+                        for (const folder of envNode.projects) {
+                          const folderRow = sidebarFolderRowId(folder.group.projectKey);
+                          const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;
+                          const hasCoordinator =
+                            coordinators?.byProject.has(folder.group.projectKey) ?? false;
+                          const isDefaultScratch =
+                            folder.isScratch && folder.group.hasCustomTitle !== true;
+                          items.push(
+                            <SidebarProjectFolderHeader
+                              key={`env-project-folder:${folder.group.projectKey}`}
+                              group={folder.group}
+                              depth={projectDepth}
+                              navigationParent={
+                                environmentTree.isSingleEnvironmentFocus ? undefined : envRowId
+                              }
+                              hasSections={false}
+                              manualProjectOrder={false}
+                              collapsed={folder.collapsed}
+                              hiddenThreads={folder.hiddenThreads}
+                              displayNameOverride={isDefaultScratch ? generalChatsLabel : undefined}
+                              isScratchStyle={isDefaultScratch}
+                              isCoordinatorHubActive={
+                                activeCoordinatorProjectKey === folder.group.projectKey
+                              }
+                              onDragProject={undefined}
+                              draggedProject={undefined}
+                              onDropProject={dropProject}
+                              onToggle={toggleProjectFolder}
+                              coordinatorThreads={
+                                coordinators?.byProject.get(folder.group.projectKey)?.threads ??
+                                EMPTY_THREADS
+                              }
+                              activeCoordinatorThreadKey={activeCoordinatorThreadKey}
+                              {...(hasCoordinator
+                                ? { onOpenCoordinatorHub: enterCoordinator }
+                                : {})}
+                              onNewThread={startThreadInProjectFolder}
+                              onContextMenu={handleProjectFolderContextMenu}
+                            />,
+                          );
+                          for (const thread of folder.threads) {
+                            const tKey = scopedThreadKey(
+                              scopeThreadRef(thread.environmentId, thread.id),
+                            );
+                            const rowSection: SidebarSection = folder.settledThreadKeys.has(tKey)
+                              ? "settled"
+                              : "active";
+                            items.push(
+                              renderThreadRow(thread, rowSection, folderRow, projectDepth),
+                            );
+                          }
+                          if (showMore || folder.canShowLess) {
+                            items.push(
+                              <li
+                                key={`env-project-folder-more:${folder.group.projectKey}`}
+                                className="list-none"
+                                style={
+                                  projectDepth > 0
+                                    ? { paddingInlineStart: `${projectDepth * 12}px` }
+                                    : undefined
+                                }
+                              >
+                                <button
+                                  type="button"
+                                  data-sidebar-row={`${folderRow}:more`}
+                                  data-sidebar-parent={folderRow}
+                                  onClick={() =>
+                                    toggleProjectFolderShowAll(folder.group.projectKey)
+                                  }
+                                  className={REVEAL_ROW_CLASS_NAME}
+                                >
+                                  <ChevronDownIcon
+                                    aria-hidden
+                                    className={cn("size-4 shrink-0", !showMore && "rotate-180")}
+                                  />
+                                  {showMore
+                                    ? gt`${plural(
+                                        { count: folder.hiddenThreads.length },
+                                        {
+                                          one: part`Show ${{ count: folder.hiddenThreads.length }} more`,
+                                          other: part`Show ${{ count: folder.hiddenThreads.length }} more`,
+                                        },
+                                      )}`
+                                    : gt`Show less`}
+                                </button>
+                              </li>,
+                            );
+                          }
+                        }
+                      }
+
+                      if (snoozedThreads.length > 0) {
+                        items.push(
+                          <SidebarSectionHeader
+                            key="snoozed-shelf-header"
+                            marker="snoozed-header"
+                            className="mt-auto"
+                            label={gt({ context: "sidebar section" })`Snoozed`}
+                            count={snoozedThreads.length}
+                            toggle={{
+                              expanded: snoozedShelfExpanded,
+                              onToggle: toggleSnoozedShelf,
+                            }}
+                          />,
+                        );
+                        if (snoozedShelfExpanded) {
+                          for (const thread of visibleSnoozedThreads) {
+                            items.push(renderThreadRow(thread, "snoozed"));
+                          }
+                        }
+                      }
+
+                      return items;
+                    }
                     for (const item of sidebarListItems) {
                       if (item.kind === "group") {
                         const outline = groupOutlines.get(item.key);
@@ -5100,7 +5393,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     }
                     return items;
                   })()}
-                  {!coordinatorMode && settledShelfExpanded && hiddenSettledCount > 0 ? (
+                  {!coordinatorMode && !environmentTree && settledShelfExpanded && hiddenSettledCount > 0 ? (
                     <li className="list-none">
                       <button
                         type="button"

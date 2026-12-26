@@ -570,6 +570,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("usage quota rate limit reset recover continue")],
   },
   {
+    id: "environment-tree-sidebar",
+    title: msg("Environment tree sidebar"),
+    to: "/settings/general",
+    searchTerms: [
+      msg("environment project thread tree hierarchy pills focus general chats sidebar grouping"),
+    ],
+  },
+  {
     id: "working-shelf",
     title: msg("Working section"),
     to: "/settings/general",
@@ -961,6 +969,14 @@ const SETTINGS_SEARCH_ITEMS = [
       msg(
         "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
       ),
+    ],
+  },
+  {
+    id: "top-quota-island",
+    title: msg("Top quota island"),
+    to: "/settings/general",
+    searchTerms: [
+      msg("usage limits top bar island quota 5h weekly claude codex antigravity subscription plan"),
     ],
   },
   {

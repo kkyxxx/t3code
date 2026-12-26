@@ -199,3 +199,48 @@ export function useSidebarProjectGroups(excludedEnvironmentIds?: ReadonlySet<Env
   );
   return sortLogicalProjectsByRanks(unsortedGroups, ranks);
 }
+
+const SEPARATE_PROJECT_GROUPING_SETTINGS = {
+  sidebarProjectGroupingMode: "separate" as const,
+  sidebarProjectGroupingOverrides: {},
+};
+
+/**
+ * Per-environment physical project snapshots (unmerged across environments, with each
+ * environment keeping its own separate scratch "General chats" project).
+ */
+export function usePerEnvironmentSidebarProjects(
+  excludedEnvironmentIds?: ReadonlySet<EnvironmentId>,
+) {
+  const projects = useProjects();
+  const projectOrder = useUiStateStore((store) => store.projectOrder);
+  const sortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
+  const ranks = useProjectSortRanks(sortOrder, "visible");
+  const environments = useEnvironmentIdentities();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const resolve = useMessages();
+  const orderedProjects = orderItemsByPreferredIds({
+    items: projects,
+    preferredIds: projectOrder,
+    getId: getProjectOrderKey,
+    getPreferenceIds: (project) => [
+      getProjectOrderKey(project),
+      legacyProjectCwdPreferenceKey(project.workspaceRoot),
+    ],
+  });
+  const labels = new Map(
+    environments.map((environment) => [environment.environmentId, environment.label] as const),
+  );
+  const unsortedGroups = buildSidebarProjectSnapshots(
+    {
+      projects: sortOrder === "manual" ? orderedProjects : projects,
+      excludedEnvironmentIds,
+      groupScratchProjects: false,
+      settings: SEPARATE_PROJECT_GROUPING_SETTINGS,
+      primaryEnvironmentId,
+      resolveEnvironmentLabel: (environmentId) => labels.get(environmentId) ?? null,
+    },
+    resolve,
+  );
+  return sortLogicalProjectsByRanks(unsortedGroups, ranks);
+}
