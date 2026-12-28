@@ -12,14 +12,15 @@ on:
           - arm64
           - x64
       runner:
-        description: "GitHub macOS runner pool (macos-15-intel avoids arm64 pool congestion and still builds native arm64 DMG)"
+        description: "GitHub macOS runner pool (macos-latest = Apple Silicon macos-26)"
         required: false
         type: choice
-        default: macos-15-intel
+        default: macos-latest
         options:
-          - macos-15-intel
           - macos-latest
+          - macos-26
           - macos-15
+          - macos-15-intel
           - macos-26-intel
       publish_release:
         description: "Publish DMG installer and SHA256SUMS.txt to GitHub Releases"
@@ -46,7 +47,7 @@ concurrency:
 jobs:
   build_macos:
     name: Build macOS ${{ inputs.arch || 'arm64' }} DMG Installer (Unsigned)
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     timeout-minutes: 60
     steps:
       - name: Checkout
