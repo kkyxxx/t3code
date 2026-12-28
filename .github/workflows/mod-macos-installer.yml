@@ -1,0 +1,307 @@
+name: Mod macOS Installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: "macOS CPU architecture (arm64 for Apple Silicon M-series, x64 for Intel)"
+        required: false
+        type: choice
+        default: arm64
+        options:
+          - arm64
+          - x64
+      publish_release:
+        description: "Publish DMG installer and SHA256SUMS.txt to GitHub Releases"
+        required: false
+        type: boolean
+        default: true
+      release_tag:
+        description: "Optional Release tag (leave empty to auto-generate mac-v<desktop-version>-<YYYYMMDD>-<short-sha>)"
+        required: false
+        type: string
+        default: ""
+  push:
+    tags:
+      - "mac-v*"
+      - "mod-v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mod-macos-installer-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build_macos:
+    name: Build macOS ${{ inputs.arch || 'arm64' }} DMG Installer (Unsigned)
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Resolve target architecture
+        shell: bash
+        env:
+          INPUT_ARCH: ${{ inputs.arch }}
+        run: |
+          set -euo pipefail
+          arch="${INPUT_ARCH:-arm64}"
+          if [[ "$arch" == "x64" ]]; then
+            rust_target="x86_64-apple-darwin"
+          else
+            arch="arm64"
+            rust_target="aarch64-apple-darwin"
+          fi
+          echo "TARGET_ARCH=$arch" >> "$GITHUB_ENV"
+          echo "RUST_TARGET=$rust_target" >> "$GITHUB_ENV"
+
+      - name: Ensure Rosetta for macOS x64 builds
+        if: env.TARGET_ARCH == 'x64'
+        shell: bash
+        run: |
+          if [[ "$(uname -m)" == "arm64" ]] && ! /usr/bin/arch -x86_64 /usr/bin/true; then
+            sudo /usr/sbin/softwareupdate --install-rosetta --agree-to-license
+          fi
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        env:
+          VP_DOWNLOAD_TIMEOUT: "120"
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+
+      - name: Resolve pnpm cache path
+        id: pnpm_cache
+        shell: bash
+        run: echo "path=$(vp pm cache dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache pnpm store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm_cache.outputs.path }}
+          key: mod-mac-pnpm-v1-${{ env.TARGET_ARCH }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json') }}
+          restore-keys: mod-mac-pnpm-v1-${{ env.TARGET_ARCH }}-
+
+      - name: Install dependencies
+        shell: bash
+        run: vp install --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+
+      - name: Verify custom mod typecheck and unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -x ./node_modules/.bin/effect-tsgo ]]; then
+            ./node_modules/.bin/effect-tsgo tsc -p packages/contracts/tsconfig.json --noEmit
+            ./node_modules/.bin/effect-tsgo tsc -p packages/client-runtime/tsconfig.json --noEmit
+            ./node_modules/.bin/effect-tsgo tsc -p apps/web/tsconfig.json --noEmit
+          fi
+          vp test run \
+            packages/contracts/src/settings.test.ts \
+            packages/client-runtime/src/state/usage.test.ts \
+            apps/web/src/uiStateStore.test.ts \
+            apps/web/src/components/sidebar/sidebarEnvironmentTree.test.ts \
+            apps/web/src/components/usage/topQuotaIsland.logic.test.ts
+
+      - name: Cache resource monitor
+        id: resource_monitor_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: native/resource-monitor/target/${{ env.RUST_TARGET }}/release/t3-resource-monitor
+          key: resource-monitor-${{ env.RUST_TARGET }}-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/build.rs', 'native/resource-monitor/src/**') }}
+
+      - name: Setup Rust
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: ${{ env.RUST_TARGET }}
+
+      - name: Build resource monitor
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "$RUST_TARGET"
+
+      - name: Resolve release metadata
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          desktop_version="$(node -p "require('./apps/desktop/package.json').version")"
+          if [[ -z "$desktop_version" ]]; then
+            echo "Failed to read version from apps/desktop/package.json" >&2
+            exit 1
+          fi
+
+          short_sha="${COMMIT_SHA:0:7}"
+          date_stamp="$(date -u +%Y%m%d)"
+
+          if [[ "$EVENT_NAME" == "push" && "$REF_TYPE" == "tag" ]]; then
+            release_tag="$REF_NAME"
+          elif [[ -n "${INPUT_RELEASE_TAG:-}" ]]; then
+            release_tag="$INPUT_RELEASE_TAG"
+          else
+            release_tag="mac-v${desktop_version}-${date_stamp}-${short_sha}"
+          fi
+
+          if [[ ! "$release_tag" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ || "$release_tag" == *".."* ]]; then
+            echo "Invalid release_tag: '$release_tag'" >&2
+            exit 1
+          fi
+
+          file_version="$(printf '%s' "$release_tag" | sed -E 's/^(mac-v|mod-v|v)//')"
+          if [[ -z "$file_version" ]]; then
+            echo "Missing file version in release_tag: '$release_tag'" >&2
+            exit 1
+          fi
+
+          build_version="$desktop_version"
+          if [[ "$file_version" =~ (^|[^0-9.])((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))([^0-9]|$) ]]; then
+            build_version="${BASH_REMATCH[2]}"
+          fi
+
+          echo "RELEASE_TAG=$release_tag" >> "$GITHUB_ENV"
+          echo "BUILD_VERSION=$build_version" >> "$GITHUB_ENV"
+          echo "FILE_VERSION=$file_version" >> "$GITHUB_ENV"
+
+      - name: Build desktop JS bundle
+        shell: bash
+        env:
+          APP_VERSION: ${{ env.BUILD_VERSION }}
+          T3CODE_TELEMETRY_CHANNEL: dev
+        run: |
+          set -euo pipefail
+          cp -f .env.example .env
+          vp run build:desktop:bundle
+
+      - name: Build macOS DMG installer (unsigned, auto-update disabled)
+        shell: bash
+        env:
+          T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true"
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          set -euo pipefail
+          unset GITHUB_REPOSITORY T3CODE_DESKTOP_UPDATE_REPOSITORY CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER
+          vp run dist:desktop:artifact \
+            --platform mac \
+            --target dmg \
+            --arch "$TARGET_ARCH" \
+            --build-version "$BUILD_VERSION" \
+            --skip-build \
+            --verbose
+
+      - name: Collect DMG artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          dmgs=(release/*.dmg)
+          if [[ ${#dmgs[@]} -ne 1 ]]; then
+            echo "Expected one .dmg installer in release/, found ${#dmgs[@]}" >&2
+            ls -la release/ || true
+            exit 1
+          fi
+
+          mkdir -p release-publish
+          file_name="T3-Code-Mod-${FILE_VERSION}-${TARGET_ARCH}.dmg"
+          destination="release-publish/${file_name}"
+          cp -f "${dmgs[0]}" "$destination"
+          hash="$(shasum -a 256 "$destination" | awk '{print $1}')"
+          printf '%s  %s\n' "$hash" "$file_name" > "release-publish/SHA256SUMS-macos-${TARGET_ARCH}.txt"
+
+          {
+            echo "### Mod macOS (${TARGET_ARCH}) Installer"
+            echo ""
+            echo "- **Release Tag**: \`${RELEASE_TAG}\`"
+            echo "- **Installer Version**: \`${BUILD_VERSION}\`"
+            echo "- **Asset**: \`${file_name}\`"
+            echo "- **SHA256**: \`${hash}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: t3-code-mod-macos-${{ env.TARGET_ARCH }}
+          path: |
+            release-publish/*.dmg
+            release-publish/SHA256SUMS-macos-*.txt
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' || inputs.publish_release != false
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          COMMIT_SHA: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="$RELEASE_TAG"
+          repo="$REPOSITORY"
+          short_sha="${COMMIT_SHA:0:7}"
+          dmg_file="release-publish/T3-Code-Mod-${FILE_VERSION}-${TARGET_ARCH}.dmg"
+          checksum_file="release-publish/SHA256SUMS-macos-${TARGET_ARCH}.txt"
+          checksum_content="$(cat "$checksum_file")"
+          dmg_name="$(basename "$dmg_file")"
+          size_mib="$(awk -v s="$(stat -f%z "$dmg_file")" 'BEGIN { printf "%.2f", s / 1048576 }')"
+
+          cat > release-publish/RELEASE_NOTES.md <<EOF
+          ## T3 Code Mod macOS (${TARGET_ARCH}) Installer
+
+          - **Release Tag**: \`${tag}\`
+          - **Installer Version**: \`${BUILD_VERSION}\`
+          - **Commit**: \`${COMMIT_SHA}\` (\`${short_sha}\`)
+          - **Features**: Upstream \`mod-v0.1.26\` + Environment-Tree Sidebar + Top Coding-Plan Quota Island (10-min auto-refresh)
+
+          ### Assets
+          - \`${dmg_name}\` (${size_mib} MiB)
+          - \`$(basename "$checksum_file")\`
+
+          ### SHA256 Checksum
+          \`\`\`text
+          ${checksum_content}
+          \`\`\`
+
+          ### macOS First-Launch Note (Unsigned Build)
+          Drag **T3 Code (Beta).app** into **Applications**, then run once in Terminal to clear Apple Gatekeeper quarantine:
+          \`\`\`bash
+          xattr -cr "/Applications/T3 Code (Beta).app"
+          \`\`\`
+          EOF
+
+          if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
+            echo "Updating existing GitHub Release '${tag}'..."
+            gh release upload "$tag" "$dmg_file" "$checksum_file" --clobber --repo "$repo"
+          else
+            echo "Creating GitHub Release '${tag}'..."
+            create_args=(
+              "$tag"
+              "$dmg_file"
+              "$checksum_file"
+              --title "T3 Code Mod ${tag}"
+              --notes-file release-publish/RELEASE_NOTES.md
+              --latest
+              --repo "$repo"
+            )
+            if [[ "$EVENT_NAME" != "push" || "$REF_TYPE" != "tag" ]]; then
+              create_args+=(--target "$COMMIT_SHA")
+            fi
+            gh release create "${create_args[@]}"
+          fi
