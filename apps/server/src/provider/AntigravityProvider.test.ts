@@ -840,7 +840,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
         yield* harness.provider.snapshot.refresh;
         expect(yield* Ref.get(reads)).toBe(1);
-        yield* TestClock.adjust("5 minutes");
+        yield* TestClock.adjust("10 minutes");
         // The second health check is the one the failed background read triggers.
         const checks = yield* Ref.make(0);
         const failedReadApplied = yield* Deferred.make<void>();
@@ -1068,7 +1068,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expect((yield* published)?.usageLimits).toEqual(limits(10));
 
         // Past the throttle, a health check starts a read that is still running at revocation.
-        yield* TestClock.adjust("5 minutes");
+        yield* TestClock.adjust("10 minutes");
         const readStarted = yield* Deferred.make<void>();
         const readResult = yield* Deferred.make<ServerProviderUsageLimits>();
         yield* Ref.set(

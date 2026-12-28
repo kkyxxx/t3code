@@ -80,11 +80,17 @@ export function environmentIdsKey(environmentIds: Iterable<EnvironmentId>): stri
   return sorted.length === 0 ? "" : JSON.stringify(sorted);
 }
 
+export const LIMITS_AUTO_REFRESH_INTERVAL_MS = 10 * 60_000;
+
 const limitsRefreshAfter = new Map<EnvironmentId, number>();
 const limitsRefreshes = new Map<
   EnvironmentId,
   { readonly done: Promise<unknown>; readonly automatic: boolean }
 >();
+
+export function nextUsageLimitsRefreshAt(environmentId: EnvironmentId): number {
+  return limitsRefreshAfter.get(environmentId) ?? 0;
+}
 
 export async function refreshUsageLimits<A>(
   environmentId: EnvironmentId,
@@ -99,17 +105,25 @@ export async function refreshUsageLimits<A>(
   // oxlint-disable-next-line effecttsgo/global-date -- plain async function that throttles automatic refreshes against a wall-clock cooldown
   if (automatic && Date.now() < refreshAfter) return;
   // A manual refresh asks providers to read again, so it runs after an automatic one, not with it.
+  // Stamp the cooldown from when this refresh starts so probe latency does not skip the next 10-minute tick.
+  // oxlint-disable-next-line effecttsgo/global-date -- plain async function that stamps the next allowed automatic refresh
+  let startedAt = Date.now();
   const entry = {
-    done: (pending?.done.catch(() => undefined) ?? Promise.resolve()).then(refresh),
+    done: (pending?.done.catch(() => undefined) ?? Promise.resolve()).then(() => {
+      // oxlint-disable-next-line effecttsgo/global-date -- plain async function that stamps the next allowed automatic refresh
+      startedAt = Date.now();
+      return refresh();
+    }),
     automatic,
   };
   limitsRefreshes.set(environmentId, entry);
   try {
     return await entry.done;
   } finally {
-    if (limitsRefreshes.get(environmentId) === entry) limitsRefreshes.delete(environmentId);
-    // oxlint-disable-next-line effecttsgo/global-date -- plain async function that stamps the next allowed automatic refresh
-    limitsRefreshAfter.set(environmentId, Date.now() + 5 * 60_000);
+    if (limitsRefreshes.get(environmentId) === entry) {
+      limitsRefreshes.delete(environmentId);
+      limitsRefreshAfter.set(environmentId, startedAt + LIMITS_AUTO_REFRESH_INTERVAL_MS);
+    }
   }
 }
 

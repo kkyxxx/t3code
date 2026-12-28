@@ -60,8 +60,9 @@ const HEALTH_CHECK_TIMEOUT_MS = 90_000;
 const SIGN_IN_MESSAGE = "Sign in with Google to use Antigravity.";
 const AUTH_UNCHECKED_MESSAGE =
   "Antigravity is installed. Google account access is not checked yet.";
-// Each read launches agy, which unpacks about 1 GB, so minute-long health checks read less often.
-const USAGE_REFRESH_INTERVAL_MS = 5 * 60_000;
+// Each read launches agy, which unpacks about 1 GB, so background checks align every 10 minutes;
+// explicit user refreshes bypass this interval immediately.
+const USAGE_REFRESH_INTERVAL_MS = 10 * 60_000;
 // Never relabel existing windows when the profile gains or loses an address.
 const isOtherAccount = (draft: ServerProviderDraft, email: string | undefined) =>
   draft.auth.email?.toLowerCase() !== email?.toLowerCase() &&

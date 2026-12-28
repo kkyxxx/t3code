@@ -11,7 +11,12 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
-import { refreshUsage, refreshUsageLimits } from "./usage.ts";
+import {
+  LIMITS_AUTO_REFRESH_INTERVAL_MS,
+  nextUsageLimitsRefreshAt,
+  refreshUsage,
+  refreshUsageLimits,
+} from "./usage.ts";
 
 const input = {
   sinceDay: UsageDay.make("2026-09-05"),
@@ -155,5 +160,41 @@ describe("limits refresh cooldown", () => {
     expect(await joined).toBe("new limits");
     expect(newCheck).toHaveBeenCalledTimes(1);
     expect(otherManual).not.toHaveBeenCalled();
+  });
+
+  it("stamps the 10-minute cooldown from refresh start and lets manual refresh bypass it immediately", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-26T12:00:00.000Z"));
+      const id = EnvironmentId.make("limits-cooldown-window");
+      const first = Promise.withResolvers<string>();
+      const autoRefresh = vi.fn(() => first.promise);
+
+      const initialPromise = refreshUsageLimits(id, autoRefresh, true);
+      await vi.advanceTimersByTimeAsync(5_000);
+      first.resolve("first");
+      expect(await initialPromise).toBe("first");
+      const firstNext = Date.parse("2026-12-26T12:00:00.000Z") + LIMITS_AUTO_REFRESH_INTERVAL_MS;
+      expect(nextUsageLimitsRefreshAt(id)).toBe(firstNext);
+
+      // Inside cooldown: automatic refresh is skipped, manual refresh runs immediately.
+      await vi.advanceTimersByTimeAsync(3 * 60_000 - 5_000);
+      expect(await refreshUsageLimits(id, autoRefresh, true)).toBeUndefined();
+      expect(autoRefresh).toHaveBeenCalledTimes(1);
+
+      const manualRefresh = vi.fn(async () => "manual");
+      expect(await refreshUsageLimits(id, manualRefresh, false)).toBe("manual");
+      expect(manualRefresh).toHaveBeenCalledTimes(1);
+      const manualNext = Date.parse("2026-12-26T12:03:00.000Z") + LIMITS_AUTO_REFRESH_INTERVAL_MS;
+      expect(nextUsageLimitsRefreshAt(id)).toBe(manualNext);
+
+      // Right at 10 minutes after the manual start, the next automatic refresh runs without skipping a tick.
+      await vi.advanceTimersByTimeAsync(LIMITS_AUTO_REFRESH_INTERVAL_MS);
+      const nextAuto = vi.fn(async () => "next-auto");
+      expect(await refreshUsageLimits(id, nextAuto, true)).toBe("next-auto");
+      expect(nextAuto).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

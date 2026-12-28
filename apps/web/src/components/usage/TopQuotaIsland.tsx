@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
+import {
+  LIMITS_AUTO_REFRESH_INTERVAL_MS,
+  nextUsageLimitsRefreshAt,
+  refreshUsageLimits,
+} from "@t3tools/client-runtime/state/usage";
 import { formatResetsIn } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRightIcon, LockKeyholeIcon, TicketIcon } from "lucide-react";
@@ -32,7 +36,8 @@ import { UsageAccessDialog } from "./UsageAccessDialog";
 import { PaceIcon } from "./UsageLimits";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "./usagePagePreferences";
 
-const AUTO_REFRESH_INTERVAL_MS = 5 * 60_000;
+const AUTO_REFRESH_INTERVAL_MS = LIMITS_AUTO_REFRESH_INTERVAL_MS;
+const AUTO_REFRESH_TIMER_MARGIN_MS = 1_000;
 
 function openUsageLimitsPage() {
   saveUsagePagePreferences({ ...readUsagePagePreferences(), metric: "limits" });
@@ -375,6 +380,36 @@ export const TopQuotaIsland = memo(function TopQuotaIsland({
   const [setupPrompt, setSetupPrompt] = useState<TopQuotaIslandAccessPrompt | null>(null);
   const fullPresentationsRef = useRef(fullPresentations);
   fullPresentationsRef.current = fullPresentations;
+  const autoRefreshTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  const scheduleNextAutoRefresh = useCallback((runAutomatic: () => void) => {
+    if (autoRefreshTimerRef.current !== null) {
+      window.clearTimeout(autoRefreshTimerRef.current);
+      autoRefreshTimerRef.current = null;
+    }
+    if (!mountedRef.current) return;
+    const nowMs = Date.now();
+    let earliest = Number.POSITIVE_INFINITY;
+    for (const [environmentId, presentation] of fullPresentationsRef.current.entries()) {
+      if (presentation.connection.phase !== "connected" || presentation.serverConfig === null) {
+        continue;
+      }
+      const nextAt = nextUsageLimitsRefreshAt(environmentId);
+      if (nextAt > nowMs && nextAt < earliest) earliest = nextAt;
+    }
+    const delay = Number.isFinite(earliest)
+      ? earliest - nowMs + AUTO_REFRESH_TIMER_MARGIN_MS
+      : AUTO_REFRESH_INTERVAL_MS;
+    autoRefreshTimerRef.current = window.setTimeout(() => {
+      autoRefreshTimerRef.current = null;
+      if (document.visibilityState === "visible") {
+        runAutomatic();
+      } else {
+        scheduleNextAutoRefresh(runAutomatic);
+      }
+    }, delay);
+  }, []);
 
   const triggerRefresh = useCallback(
     async (automatic: boolean) => {
@@ -399,23 +434,40 @@ export const TopQuotaIsland = memo(function TopQuotaIsland({
           ),
         );
       } finally {
-        if (!automatic) setRefreshing(false);
+        if (!automatic && mountedRef.current) setRefreshing(false);
+        scheduleNextAutoRefresh(() => {
+          void triggerRefresh(true);
+        });
       }
     },
-    [refreshProviders],
+    [refreshProviders, scheduleNextAutoRefresh],
   );
 
-  // Quietly refresh limits across all connected environments on mount and every 5 minutes.
+  // Quietly align limits every 10 minutes across connected environments while visible;
+  // manual Refresh always passes `fresh: true` and bypasses cooldown immediately.
   useEffect(() => {
+    mountedRef.current = true;
     if (!enabled) return;
-    void triggerRefresh(true);
-    const interval = window.setInterval(() => {
+    const runAutomatic = () => {
+      void triggerRefresh(true);
+    };
+    const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
-        void triggerRefresh(true);
+        runAutomatic();
       }
-    }, AUTO_REFRESH_INTERVAL_MS);
-    return () => window.clearInterval(interval);
-  }, [enabled, triggerRefresh]);
+    };
+    runAutomatic();
+    scheduleNextAutoRefresh(runAutomatic);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      mountedRef.current = false;
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      if (autoRefreshTimerRef.current !== null) {
+        window.clearTimeout(autoRefreshTimerRef.current);
+        autoRefreshTimerRef.current = null;
+      }
+    };
+  }, [enabled, scheduleNextAutoRefresh, triggerRefresh]);
 
   const model = useMemo(
     () => buildTopQuotaIslandModel({ presentations, now, showUsed }),
@@ -432,7 +484,10 @@ export const TopQuotaIsland = memo(function TopQuotaIsland({
     <>
       <div
         data-top-quota-island=""
-        className={cn("relative flex shrink-0 items-center [-webkit-app-region:no-drag]", className)}
+        className={cn(
+          "relative flex shrink-0 items-center [-webkit-app-region:no-drag]",
+          className,
+        )}
       >
         <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
           <PopoverTrigger
@@ -527,7 +582,9 @@ export const TopQuotaIsland = memo(function TopQuotaIsland({
 
               <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2 text-[11px] text-muted-foreground">
                 <span className="tabular-nums">
-                  {updatedLabel ? gt`Updated ${{ time: updatedLabel }}` : gt`Live subscription limits`}
+                  {updatedLabel
+                    ? gt`Updated ${{ time: updatedLabel }}`
+                    : gt`Live subscription limits`}
                 </span>
                 <button
                   type="button"
