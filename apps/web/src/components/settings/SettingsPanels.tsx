@@ -1294,7 +1294,6 @@ export function GeneralSettingsPanel() {
                 onClick={() =>
                   updateSettings({
                     usageLimitsShowUsed: DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed,
-      topQuotaIslandEnabled: DEFAULT_UNIFIED_SETTINGS.topQuotaIslandEnabled,
                   })
                 }
               />

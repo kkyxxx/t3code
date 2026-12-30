@@ -18,7 +18,9 @@ import {
 } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { environmentPresentations } from "../../state/presentation";
+import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { serverEnvironment } from "../../state/server";
+import { expectsPrimaryEnvironment } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatShortTimestamp, formatUpcomingTimestamp } from "../../timestampFormat";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -287,18 +289,21 @@ function ExpandedPlanCard({
   return (
     <div className="flex flex-col gap-2 rounded-xl border border-border/65 bg-background/60 p-2.5 dark:bg-white/[0.03]">
       <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex min-w-0 items-center gap-1.5" title={plan.email ?? undefined}>
           <ProviderInstanceIcon
             driverKind={plan.driver}
             displayName={plan.label}
             size="compact"
             iconClassName="size-4 shrink-0"
           />
-          <span className="truncate text-xs font-semibold text-foreground">{plan.label}</span>
+          <span className="shrink-0 text-xs font-semibold text-foreground">{plan.label}</span>
           {plan.planBadge ? (
             <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[10px] leading-none font-medium text-muted-foreground">
               {plan.planBadge}
             </span>
+          ) : null}
+          {plan.email ? (
+            <span className="min-w-0 truncate text-[10px] text-muted-foreground">{plan.email}</span>
           ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -369,6 +374,8 @@ export const TopQuotaIsland = memo(function TopQuotaIsland({
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const fullPresentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
+  const requireLocalEnvironmentForLocalOnlyDrivers = expectsPrimaryEnvironment();
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -470,8 +477,15 @@ export const TopQuotaIsland = memo(function TopQuotaIsland({
   }, [enabled, scheduleNextAutoRefresh, triggerRefresh]);
 
   const model = useMemo(
-    () => buildTopQuotaIslandModel({ presentations, now, showUsed }),
-    [presentations, now, showUsed],
+    () =>
+      buildTopQuotaIslandModel({
+        presentations,
+        now,
+        showUsed,
+        localEnvironmentId,
+        requireLocalEnvironmentForLocalOnlyDrivers,
+      }),
+    [presentations, now, showUsed, localEnvironmentId, requireLocalEnvironmentForLocalOnlyDrivers],
   );
 
   if (!enabled || model.plans.length === 0) return null;

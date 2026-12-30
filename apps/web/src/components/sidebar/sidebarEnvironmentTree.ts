@@ -1,13 +1,15 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
+import { hasUnseenRunFailure } from "@t3tools/client-runtime/state/thread-settled";
 import { getThreadSortTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import type { SidebarProjectSortOrder } from "@t3tools/contracts/settings";
 
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { resolveEnvironmentExpanded, resolveProjectExpanded } from "../../uiStateStore";
-import { sidebarFolderExpansionKeys } from "../Sidebar.logic";
+import { resolveThreadLastVisitedAt, sidebarFolderExpansionKeys } from "../Sidebar.logic";
 
 export interface SidebarEnvironmentDescriptor {
   readonly environmentId: EnvironmentId;
@@ -55,8 +57,10 @@ export interface SidebarEnvironmentTreeModel {
   readonly focusEnvironmentId: EnvironmentId | null;
   /** True when only one environment is visible so projects promote to top-level depth 0. */
   readonly isSingleEnvironmentFocus: boolean;
-  /** Pinned + actively working / approval-waiting threads across visible environments. */
+  /** Pinned + actively working / approval-waiting / unseen-completed threads across visible environments. */
   readonly topShelfThreads: readonly EnvironmentThreadShell[];
+  /** Number of top-shelf threads currently waiting to be opened after completing a run. */
+  readonly unseenCompletedCount: number;
   readonly environments: readonly SidebarEnvironmentTreeNode[];
   /** All thread keys ordered top-to-bottom as rendered in the tree (for keyboard traversal). */
   readonly orderedThreads: readonly EnvironmentThreadShell[];
@@ -112,16 +116,64 @@ export function resolveFocusEnvironmentId(
   return visible.length === 1 ? (visible[0]?.environmentId ?? null) : null;
 }
 
-/**
- * Threads that should float into the auto-hiding top Working / Needs-Approval / Pinned shelf.
- */
-export function isTopShelfThread(thread: EnvironmentThreadShell): boolean {
+function resolvedLastVisitedAt(
+  thread: EnvironmentThreadShell,
+  localLastVisitedAtById?: Readonly<Record<string, string>>,
+): string | undefined {
+  return resolveThreadLastVisitedAt(
+    thread.lastVisitedAt,
+    localLastVisitedAtById?.[threadKeyOf(thread)],
+  );
+}
+
+export function isThreadUnseenCompleted(
+  thread: EnvironmentThreadShell,
+  localLastVisitedAtById?: Readonly<Record<string, string>>,
+): boolean {
+  if (isThreadWorking(thread)) return false;
+  return hasUnseenCompletion({
+    ...thread,
+    lastVisitedAt: resolvedLastVisitedAt(thread, localLastVisitedAtById),
+  });
+}
+
+export function isThreadUnseenFailed(
+  thread: EnvironmentThreadShell,
+  localLastVisitedAtById?: Readonly<Record<string, string>>,
+): boolean {
+  if (isThreadWorking(thread)) return false;
+  return hasUnseenRunFailure({
+    ...thread,
+    lastVisitedAt: resolvedLastVisitedAt(thread, localLastVisitedAtById),
+  });
+}
+
+function isTopShelfAttentionThread(
+  thread: EnvironmentThreadShell,
+  localLastVisitedAtById?: Readonly<Record<string, string>>,
+): boolean {
   return (
     thread.pinnedAt != null ||
     isThreadWorking(thread) ||
     thread.hasPendingApprovals ||
     thread.hasPendingUserInput ||
-    thread.hasActionableProposedPlan
+    thread.hasActionableProposedPlan ||
+    thread.pendingSubagentRequest != null ||
+    (thread.pendingGuestMessageCount ?? 0) > 0 ||
+    isThreadUnseenFailed(thread, localLastVisitedAtById)
+  );
+}
+
+/**
+ * Threads that should float into the auto-hiding top Working / Attention / Completed / Pinned shelf.
+ */
+export function isTopShelfThread(
+  thread: EnvironmentThreadShell,
+  localLastVisitedAtById?: Readonly<Record<string, string>>,
+): boolean {
+  return (
+    isTopShelfAttentionThread(thread, localLastVisitedAtById) ||
+    isThreadUnseenCompleted(thread, localLastVisitedAtById)
   );
 }
 
@@ -176,6 +228,7 @@ export interface BuildEnvironmentTreeModelInput {
   readonly settledThreadKeys: ReadonlySet<string>;
   readonly environmentExpandedById: Readonly<Record<string, boolean>>;
   readonly projectExpandedById: Readonly<Record<string, boolean>>;
+  readonly threadLastVisitedAtById?: Readonly<Record<string, string>>;
   readonly showAllFolderKeys: ReadonlySet<string>;
   readonly routeRowThreadKey: string | null;
   readonly projectSortOrder: SidebarProjectSortOrder;
@@ -199,6 +252,7 @@ export function buildEnvironmentTreeModel(
     settledThreadKeys,
     environmentExpandedById,
     projectExpandedById,
+    threadLastVisitedAtById,
     showAllFolderKeys,
     routeRowThreadKey,
     projectSortOrder,
@@ -210,7 +264,7 @@ export function buildEnvironmentTreeModel(
   );
   const isSingleEnvironmentFocus = focusEnvironmentId !== null || visibleEnvironments.length === 1;
 
-  // 1. Build top dynamic shelf: Pinned + actively working / approval-waiting threads (deduplicated).
+  // 1. Build top dynamic shelf: Working -> Attention -> Unread Completed -> Pinned (deduplicated).
   const topShelfThreads: EnvironmentThreadShell[] = [];
   const topShelfKeys = new Set<string>();
   const addTopShelf = (thread: EnvironmentThreadShell) => {
@@ -220,10 +274,29 @@ export function buildEnvironmentTreeModel(
     topShelfThreads.push(thread);
   };
   for (const thread of workingThreads) addTopShelf(thread);
+  const unseenCompleted: EnvironmentThreadShell[] = [];
   for (const thread of activeThreads) {
-    if (isTopShelfThread(thread)) addTopShelf(thread);
+    if (isTopShelfAttentionThread(thread, threadLastVisitedAtById)) {
+      addTopShelf(thread);
+    } else if (isThreadUnseenCompleted(thread, threadLastVisitedAtById)) {
+      unseenCompleted.push(thread);
+    }
   }
+  unseenCompleted.sort((left, right) => {
+    const leftMs = Date.parse(left.latestRun?.completedAt ?? "") || 0;
+    const rightMs = Date.parse(right.latestRun?.completedAt ?? "") || 0;
+    if (rightMs !== leftMs) return rightMs - leftMs;
+    return left.id.localeCompare(right.id);
+  });
+  for (const thread of unseenCompleted) addTopShelf(thread);
   for (const thread of pinnedThreads) addTopShelf(thread);
+
+  let unseenCompletedCount = 0;
+  for (const thread of topShelfThreads) {
+    if (isThreadUnseenCompleted(thread, threadLastVisitedAtById)) {
+      unseenCompletedCount += 1;
+    }
+  }
 
   // 2. Collect all remaining non-archived, non-snoozed threads (active + settled) bucketed by env:project.
   const threadsByProjectRef = new Map<string, EnvironmentThreadShell[]>();
@@ -361,6 +434,7 @@ export function buildEnvironmentTreeModel(
     focusEnvironmentId,
     isSingleEnvironmentFocus,
     topShelfThreads,
+    unseenCompletedCount,
     environments: envNodes,
     orderedThreads,
   };

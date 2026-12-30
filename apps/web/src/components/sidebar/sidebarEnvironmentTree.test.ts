@@ -70,6 +70,11 @@ function makeThread(input: {
   updatedAt: string;
   pinnedAt?: string | null;
   hasPendingApprovals?: boolean;
+  lastVisitedAt?: string | null;
+  latestRun?: {
+    readonly status: string;
+    readonly completedAt: string | null;
+  } | null;
 }): EnvironmentThreadShell {
   return {
     environmentId: input.environmentId,
@@ -84,7 +89,8 @@ function makeThread(input: {
     hasPendingUserInput: false,
     hasActionableProposedPlan: false,
     remoteWorking: false,
-    latestRun: null,
+    lastVisitedAt: input.lastVisitedAt,
+    latestRun: input.latestRun ?? null,
     runtime: null,
   } as unknown as EnvironmentThreadShell;
 }
@@ -276,5 +282,97 @@ describe("sidebarEnvironmentTree", () => {
     expect(fusion.threads).toHaveLength(6);
     expect(fusion.threads.some((t) => t.id === "t-7")).toBe(true);
     expect(fusion.hiddenThreads).toHaveLength(2);
+  });
+
+  it("keeps unseen completed threads on the top shelf until clicked/visited, then moves them into their project folder", () => {
+    const unreadCompleted = makeThread({
+      environmentId: ENV_LOCAL,
+      projectId: "proj-fusion",
+      id: "t-done-unread",
+      title: "Finished nozzle simulation",
+      updatedAt: "2026-12-26T10:05:00.000Z",
+      lastVisitedAt: "2026-12-26T10:00:00.000Z",
+      latestRun: {
+        status: "completed",
+        completedAt: "2026-12-26T10:05:00.000Z",
+      },
+    });
+    const pinnedThread = makeThread({
+      environmentId: ENV_SYDNEY,
+      projectId: "proj-claude-work",
+      id: "t-pinned-2",
+      title: "Pinned doc",
+      updatedAt: "2026-12-26T09:00:00.000Z",
+      pinnedAt: "2026-12-26T09:00:00.000Z",
+    });
+
+    const beforeClick = buildEnvironmentTreeModel({
+      environments,
+      excludedEnvironmentIds: new Set(),
+      primaryEnvironmentId: ENV_LOCAL,
+      environmentMachineById: new Map([
+        [ENV_LOCAL, "laptop"],
+        [ENV_SYDNEY, "server"],
+      ]),
+      providerEntriesByEnvironment: new Map(),
+      perEnvironmentProjects: projects,
+      scopedProjectKeys: null,
+      pinnedThreads: [pinnedThread],
+      activeThreads: [unreadCompleted],
+      workingThreads: [],
+      settledThreads: [],
+      settledThreadKeys: new Set(),
+      environmentExpandedById: {},
+      projectExpandedById: {},
+      showAllFolderKeys: new Set(),
+      routeRowThreadKey: null,
+      projectSortOrder: "updated_at",
+    });
+
+    expect(beforeClick.topShelfThreads.map((t) => t.id)).toEqual(["t-done-unread", "t-pinned-2"]);
+    expect(beforeClick.unseenCompletedCount).toBe(1);
+    expect(beforeClick.environments[0]!.projects[0]!.threads).toEqual([]);
+
+    const visitedCompleted = makeThread({
+      environmentId: ENV_LOCAL,
+      projectId: "proj-fusion",
+      id: "t-done-unread",
+      title: "Finished nozzle simulation",
+      updatedAt: "2026-12-26T10:05:00.000Z",
+      lastVisitedAt: "2026-12-26T10:05:00.000Z",
+      latestRun: {
+        status: "completed",
+        completedAt: "2026-12-26T10:05:00.000Z",
+      },
+    });
+
+    const afterClick = buildEnvironmentTreeModel({
+      environments,
+      excludedEnvironmentIds: new Set(),
+      primaryEnvironmentId: ENV_LOCAL,
+      environmentMachineById: new Map([
+        [ENV_LOCAL, "laptop"],
+        [ENV_SYDNEY, "server"],
+      ]),
+      providerEntriesByEnvironment: new Map(),
+      perEnvironmentProjects: projects,
+      scopedProjectKeys: null,
+      pinnedThreads: [pinnedThread],
+      activeThreads: [visitedCompleted],
+      workingThreads: [],
+      settledThreads: [],
+      settledThreadKeys: new Set(),
+      environmentExpandedById: {},
+      projectExpandedById: {},
+      showAllFolderKeys: new Set(),
+      routeRowThreadKey: `${ENV_LOCAL}:t-done-unread`,
+      projectSortOrder: "updated_at",
+    });
+
+    expect(afterClick.topShelfThreads.map((t) => t.id)).toEqual(["t-pinned-2"]);
+    expect(afterClick.unseenCompletedCount).toBe(0);
+    expect(afterClick.environments[0]!.projects[0]!.threads.map((t) => t.id)).toEqual([
+      "t-done-unread",
+    ]);
   });
 });

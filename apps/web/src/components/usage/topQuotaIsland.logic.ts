@@ -72,6 +72,10 @@ const DRIVER_PRIORITY: Readonly<Record<string, number>> = {
   muse: 7,
 };
 
+// Devices frequently log into separate Antigravity accounts, so the island only shows
+// the local device's own logged-in Antigravity quota instead of pooling remote machines.
+const LOCAL_ONLY_DRIVERS: ReadonlySet<string> = new Set(["antigravity"]);
+
 const DRIVER_META: Readonly<
   Record<
     string,
@@ -224,13 +228,65 @@ function poolToPlan(pool: LimitPool, now: number, showUsed: boolean): TopQuotaIs
   };
 }
 
+function filterPresentationsForIsland(
+  presentations: LimitPresentations,
+  localEnvironmentId: EnvironmentId | null | undefined,
+  requireLocalEnvironmentForLocalOnlyDrivers: boolean,
+): LimitPresentations {
+  if (localEnvironmentId == null && !requireLocalEnvironmentForLocalOnlyDrivers) {
+    return presentations;
+  }
+  const filtered = new Map<
+    EnvironmentId,
+    LimitPresentations extends ReadonlyMap<EnvironmentId, infer V> ? V : never
+  >();
+  for (const [environmentId, presentation] of presentations) {
+    const serverConfig = presentation.serverConfig;
+    if (serverConfig === null) {
+      filtered.set(environmentId, presentation);
+      continue;
+    }
+    const isLocalEnvironment = localEnvironmentId != null && environmentId === localEnvironmentId;
+    const providers = serverConfig.providers.filter((provider) => {
+      if (!LOCAL_ONLY_DRIVERS.has(provider.driver)) return true;
+      return isLocalEnvironment && provider.auth.status !== "unauthenticated";
+    });
+    const usageLimitSources = serverConfig.usageLimitSources?.map((source) => ({
+      ...source,
+      accounts: source.accounts.filter((account) => !LOCAL_ONLY_DRIVERS.has(account.driver)),
+    }));
+    filtered.set(environmentId, {
+      ...presentation,
+      serverConfig: {
+        ...serverConfig,
+        providers,
+        ...(usageLimitSources !== undefined ? { usageLimitSources } : {}),
+      },
+    });
+  }
+  return filtered;
+}
+
 export function buildTopQuotaIslandModel(input: {
   readonly presentations: LimitPresentations;
   readonly now: number;
   readonly showUsed: boolean;
+  readonly localEnvironmentId?: EnvironmentId | null | undefined;
+  readonly requireLocalEnvironmentForLocalOnlyDrivers?: boolean | undefined;
 }): TopQuotaIslandModel {
-  const { presentations, now, showUsed } = input;
-  const accounts = collectLimitAccounts(presentations);
+  const {
+    presentations,
+    now,
+    showUsed,
+    localEnvironmentId,
+    requireLocalEnvironmentForLocalOnlyDrivers = false,
+  } = input;
+  const scopedPresentations = filterPresentationsForIsland(
+    presentations,
+    localEnvironmentId,
+    requireLocalEnvironmentForLocalOnlyDrivers,
+  );
+  const accounts = collectLimitAccounts(scopedPresentations);
   const pools = collectLimitPools(accounts, now);
 
   const planByDriver = new Map<ServerProvider["driver"], TopQuotaIslandPlan>();
@@ -243,7 +299,7 @@ export function buildTopQuotaIslandModel(input: {
 
   // Also collect enabled providers waiting on usageAccess authorization so they don't vanish silently.
   const accessPrompts: TopQuotaIslandAccessPrompt[] = [];
-  for (const [environmentId, presentation] of presentations) {
+  for (const [environmentId, presentation] of scopedPresentations) {
     const environmentLabel = presentation.entry.target.label;
     for (const provider of presentation.serverConfig?.providers ?? []) {
       if (!provider.enabled || !provider.installed || !isProviderAvailable(provider)) continue;

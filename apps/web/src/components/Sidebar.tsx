@@ -1203,6 +1203,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const setSidebarEnvironmentExpanded = useUiStateStore(
     (store) => store.setSidebarEnvironmentExpanded,
   );
+  const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
   const perEnvironmentProjects = usePerEnvironmentSidebarProjects(excludedEnvironmentIds);
   const groupTintEnabled = useClientSettings((settings) => settings.sidebarThreadGroupTint);
   const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
@@ -1999,6 +2000,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         settledThreadKeys,
         environmentExpandedById: sidebarEnvironmentExpandedById,
         projectExpandedById,
+        threadLastVisitedAtById: localLastVisitedAtById,
         showAllFolderKeys,
         routeRowThreadKey,
         projectSortOrder: sidebarProjectSortOrder,
@@ -4827,6 +4829,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           >
                             <ZapIcon aria-hidden className="size-3 shrink-0 text-amber-500" />
                             <span className="truncate">{gt`Running & Pinned`}</span>
+                            {environmentTree.unseenCompletedCount > 0 ? (
+                              <span
+                                data-testid="sidebar-env-tree-done-count"
+                                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success/15 px-1.5 py-0.5 text-[10px] leading-none font-medium text-success-foreground tabular-nums"
+                              >
+                                <span aria-hidden className="size-1.5 rounded-full bg-success" />
+                                <span>{gt({ context: "thread status" })`Done`}</span>
+                                <span>{environmentTree.unseenCompletedCount}</span>
+                              </span>
+                            ) : null}
                             <span className="ml-auto tabular-nums">
                               {environmentTree.topShelfThreads.length}
                             </span>
@@ -4834,7 +4846,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         );
                         for (const thread of environmentTree.topShelfThreads) {
                           const section: SidebarSection =
-                            thread.pinnedAt != null ? "pinned" : "working";
+                            thread.pinnedAt != null
+                              ? "pinned"
+                              : isThreadWorking(thread)
+                                ? "working"
+                                : "active";
                           items.push(renderThreadRow(thread, section));
                         }
                       }
@@ -5393,7 +5409,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     }
                     return items;
                   })()}
-                  {!coordinatorMode && !environmentTree && settledShelfExpanded && hiddenSettledCount > 0 ? (
+                  {!coordinatorMode &&
+                  !environmentTree &&
+                  settledShelfExpanded &&
+                  hiddenSettledCount > 0 ? (
                     <li className="list-none">
                       <button
                         type="button"

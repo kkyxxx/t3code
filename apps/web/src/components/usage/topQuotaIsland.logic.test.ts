@@ -226,4 +226,147 @@ describe("buildTopQuotaIslandModel", () => {
     expect(model.accessPrompts).toHaveLength(1);
     expect(compactPlanBadge("ChatGPT Pro 200 Subscription")).toBe("Pro 200");
   });
+
+  it("shows only the local device's logged-in Antigravity quota when multiple devices use different Antigravity accounts", () => {
+    const localEnv = EnvironmentId.make("env-win");
+    const remoteMac = EnvironmentId.make("env-mac");
+    const remoteSydney = EnvironmentId.make("env-sydney");
+
+    const presentations: LimitPresentations = new Map([
+      [
+        localEnv,
+        {
+          entry: { target: { label: "Windows" } },
+          serverConfig: {
+            providers: [
+              makeProvider({
+                driver: "antigravity",
+                email: "win-agy@gmail.com",
+                plan: "Google account",
+                usageLimits: {
+                  checkedAt: "2026-12-26T10:11:00.000Z",
+                  windows: [
+                    {
+                      id: "gemini-5h",
+                      kind: "session",
+                      label: "Session",
+                      usedPercent: 20,
+                      resetsAt: "2026-12-26T14:00:00.000Z",
+                      windowDurationMins: 300,
+                    },
+                    {
+                      id: "gemini-weekly",
+                      kind: "weekly",
+                      label: "Weekly",
+                      usedPercent: 30,
+                      resetsAt: "2026-12-28T00:00:00.000Z",
+                      windowDurationMins: 10080,
+                    },
+                  ],
+                },
+              }),
+            ],
+          },
+        },
+      ],
+      [
+        remoteMac,
+        {
+          entry: { target: { label: "MacBook" } },
+          serverConfig: {
+            providers: [
+              makeProvider({
+                driver: "antigravity",
+                email: "mac-agy@gmail.com",
+                plan: "Google account",
+                usageLimits: {
+                  checkedAt: "2026-12-26T10:12:00.000Z",
+                  windows: [
+                    {
+                      id: "gemini-5h",
+                      kind: "session",
+                      label: "Session",
+                      usedPercent: 90,
+                      resetsAt: "2026-12-26T12:00:00.000Z",
+                      windowDurationMins: 300,
+                    },
+                    {
+                      id: "gemini-weekly",
+                      kind: "weekly",
+                      label: "Weekly",
+                      usedPercent: 80,
+                      resetsAt: "2026-12-27T00:00:00.000Z",
+                      windowDurationMins: 10080,
+                    },
+                  ],
+                },
+              }),
+            ],
+          },
+        },
+      ],
+      [
+        remoteSydney,
+        {
+          entry: { target: { label: "Sydney-Claude" } },
+          serverConfig: {
+            providers: [
+              makeProvider({
+                driver: "claudeAgent",
+                email: "claude@gmail.com",
+                plan: "Claude Pro Subscription",
+                usageLimits: {
+                  checkedAt: "2026-12-26T10:12:00.000Z",
+                  windows: [
+                    {
+                      id: "five_hour",
+                      kind: "session",
+                      label: "Session",
+                      usedPercent: 10,
+                      windowDurationMins: 300,
+                    },
+                  ],
+                },
+              }),
+            ],
+          },
+        },
+      ],
+    ]);
+
+    const onWindows = buildTopQuotaIslandModel({
+      presentations,
+      now: NOW,
+      showUsed: false,
+      localEnvironmentId: localEnv,
+      requireLocalEnvironmentForLocalOnlyDrivers: true,
+    });
+
+    expect(onWindows.plans.map((p) => p.driver)).toEqual(["claudeAgent", "antigravity"]);
+    const agyWin = onWindows.plans.find((p) => p.driver === "antigravity");
+    expect(agyWin?.email).toBe("win-agy@gmail.com");
+    expect(agyWin?.environmentLabels).toEqual(["Windows"]);
+    expect(agyWin?.sessionWindow?.displayedPercent).toBe(80);
+    expect(agyWin?.weeklyWindow?.displayedPercent).toBe(70);
+
+    // On a device where local Antigravity is not logged in, do not borrow another device's AGY.
+    const onSydney = buildTopQuotaIslandModel({
+      presentations,
+      now: NOW,
+      showUsed: false,
+      localEnvironmentId: remoteSydney,
+      requireLocalEnvironmentForLocalOnlyDrivers: true,
+    });
+    expect(onSydney.plans.map((p) => p.driver)).toEqual(["claudeAgent"]);
+
+    // While local environment is still resolving on desktop, withhold remote Antigravity.
+    const beforeLocalReady = buildTopQuotaIslandModel({
+      presentations,
+      now: NOW,
+      showUsed: false,
+      localEnvironmentId: null,
+      requireLocalEnvironmentForLocalOnlyDrivers: true,
+    });
+    expect(beforeLocalReady.plans.map((p) => p.driver)).toEqual(["claudeAgent"]);
+  });
 });
