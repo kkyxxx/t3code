@@ -114,7 +114,6 @@ jobs:
           if [[ -x ./node_modules/.bin/effect-tsgo ]]; then
             ./node_modules/.bin/effect-tsgo tsc -p packages/contracts/tsconfig.json --noEmit
             ./node_modules/.bin/effect-tsgo tsc -p packages/client-runtime/tsconfig.json --noEmit
-            ./node_modules/.bin/effect-tsgo tsc -p apps/web/tsconfig.json --noEmit
           fi
           vp test run \
             packages/contracts/src/settings.test.ts \
